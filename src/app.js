@@ -153,14 +153,23 @@ function currentLayout() {
 function drawGrid() {
   gridLayer.clearLayers();
   const c = currentLayout();
-  if (!c || c.lay.rows * c.lay.cols <= 1) return;
+  if (!c || (c.lay.rows * c.lay.cols <= 1 && !wall)) return;
   const w = sel.w / 2, h = sel.h / 2;
   const style = { color: '#e4572e', weight: 1.5, opacity: 0.9, interactive: false };
+  const cov = wall ? wallCoverage(c) : null;
+  if (cov) for (let r = 0; r < c.lay.rows; r++) for (let q = 0; q < c.lay.cols; q++) {
+    if (!cov.covered[r * c.lay.cols + q]) continue;
+    const u0 = -w + sel.w * q / c.lay.cols, u1 = -w + sel.w * (q + 1) / c.lay.cols;
+    const v1 = h - sel.h * r / c.lay.rows, v0 = h - sel.h * (r + 1) / c.lay.rows;
+    L.polygon([selToLL(sel, u0, v0), selToLL(sel, u1, v0), selToLL(sel, u1, v1), selToLL(sel, u0, v1)],
+      { stroke: false, fillColor: '#2a7de1', fillOpacity: 0.18, interactive: false }).addTo(gridLayer);
+  }
   for (let k = 1; k < c.lay.cols; k++) { const u = -w + sel.w * k / c.lay.cols; L.polyline([selToLL(sel, u, -h), selToLL(sel, u, h)], style).addTo(gridLayer); }
   for (let k = 1; k < c.lay.rows; k++) { const v = -h + sel.h * k / c.lay.rows; L.polyline([selToLL(sel, -w, v), selToLL(sel, w, v)], style).addTo(gridLayer); }
   for (let r = 0; r < c.lay.rows; r++) for (let q = 0; q < c.lay.cols; q++) {
     const p = selToLL(sel, -w + sel.w * (q + 0.5) / c.lay.cols, h - sel.h * (r + 0.5) / c.lay.rows);
-    L.marker(p, { interactive: false, icon: L.divIcon({ className: 'tile-label', html: tileLabel(r, q), iconSize: [36, 18], iconAnchor: [18, 9] }) }).addTo(gridLayer);
+    const dim = cov && !cov.covered[r * c.lay.cols + q];
+    L.marker(p, { interactive: false, icon: L.divIcon({ className: 'tile-label' + (dim ? ' tile-off' : ''), html: tileLabel(r, q), iconSize: [36, 18], iconAnchor: [18, 9] }) }).addTo(gridLayer);
   }
 }
 function updateSelInfo() {
@@ -172,7 +181,120 @@ function updateSelInfo() {
   txt += n > 1 ? `, split into ${c.lay.rows} × ${c.lay.cols} = ${n} tiles of ${c.lay.tw.toFixed(0)} × ${c.lay.th.toFixed(0)} mm.` : ', fits on one bed.';
   if (Math.max(c.a.w, c.a.h) > 8000) txt += ' Large area: OpenStreetMap download may be slow, consider turning off buildings.';
   $('selInfo').textContent = txt;
+  drawWall(c);
 }
+
+// ---------- Wall outline overlay (DXF) ----------
+// The wall is kept in real millimetres. It is drawn over the zone at print scale (1 mm of wall = 1 mm of print),
+// aligned with the tile grid, so the highlighted tiles are the ones needed to cover it.
+let wall = null; // { name, paths (raw DXF units), bbox, unitScale, off: [x, y] mm from zone center }
+const wallLayer = L.layerGroup().addTo(map);
+let wallHandle = null;
+const UNIT_MM = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
+function wallUnitScale() {
+  const u = $('wallUnits').value;
+  return UNIT_MM[u === 'auto' ? (wall.fileUnits || 'mm') : u];
+}
+function wallSizeMm() { const k = wallUnitScale(); return [(wall.bbox[2] - wall.bbox[0]) * k, (wall.bbox[3] - wall.bbox[1]) * k]; }
+// wall point (DXF units) -> print mm relative to the zone center
+function wallToPrint(p) {
+  const k = wallUnitScale();
+  return [(p[0] - (wall.bbox[0] + wall.bbox[2]) / 2) * k + wall.off[0], (p[1] - (wall.bbox[1] + wall.bbox[3]) / 2) * k + wall.off[1]];
+}
+function wallCoverage(c) {
+  // Rasterize the wall in print mm (about 2 px per mm, capped) and test each tile for any ink.
+  const W = c.W, H = c.H, ppm = Math.min(2, 3000 / Math.max(W, H));
+  const cw = Math.max(1, Math.ceil(W * ppm)), ch = Math.max(1, Math.ceil(H * ppm));
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.setTransform(ppm, 0, 0, -ppm, cw / 2, ch / 2); // print mm from zone center -> px, y up
+  g.fillStyle = '#000'; g.strokeStyle = '#000'; g.lineWidth = Math.max(1 / ppm, 1);
+  let outside = false;
+  // All closed outlines go in one path with even-odd fill, so an outline inside another (a window) is a hole.
+  const trace = (path) => path.pts.forEach((p, k) => {
+    const q = wallToPrint(p);
+    if (Math.abs(q[0]) > W / 2 + 0.5 || Math.abs(q[1]) > H / 2 + 0.5) outside = true;
+    k ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]);
+  });
+  g.beginPath();
+  for (const path of wall.paths) if (path.closed) { trace(path); g.closePath(); }
+  g.fill('evenodd');
+  g.stroke();
+  for (const path of wall.paths) if (!path.closed) { g.beginPath(); trace(path); g.stroke(); }
+  const d = g.getImageData(0, 0, cw, ch).data;
+  const { rows, cols } = c.lay;
+  const covered = new Uint8Array(rows * cols);
+  for (let py = 0; py < ch; py++) {
+    const r = Math.min(rows - 1, Math.floor(py / ch * rows));
+    for (let px = 0; px < cw; px++) if (d[(py * cw + px) * 4 + 3] > 20) covered[r * cols + Math.min(cols - 1, Math.floor(px / cw * cols))] = 1;
+  }
+  let n = 0; for (const v of covered) n += v;
+  return { covered, n, outside };
+}
+function drawWall(c) {
+  wallLayer.clearLayers();
+  if (!wall || !sel || !c) { if (wallHandle) { map.removeLayer(wallHandle); wallHandle = null; } return; }
+  const s = c.W / sel.w; // print mm per map meter
+  const toLL = (q) => selToLL(sel, q[0] / s, q[1] / s);
+  const rings = wall.paths.filter((p) => p.closed).map((p) => p.pts.map((q) => toLL(wallToPrint(q))));
+  if (rings.length) L.polygon(rings, { color: '#2a7de1', weight: 2, fillOpacity: 0.15, interactive: false }).addTo(wallLayer);
+  for (const path of wall.paths) if (!path.closed) L.polyline(path.pts.map((q) => toLL(wallToPrint(q))), { color: '#2a7de1', weight: 2, interactive: false }).addTo(wallLayer);
+  const center = toLL(wall.off);
+  if (!wallHandle) {
+    wallHandle = L.marker(center, { draggable: true, zIndexOffset: 1200, keyboard: false, title: 'Drag to move the wall',
+      icon: L.divIcon({ className: 'wall-handle', html: '&#x2725;', iconSize: [24, 24], iconAnchor: [12, 12] }) }).addTo(map);
+    wallHandle.on('drag', () => {
+      const cc = currentLayout(); if (!cc) return;
+      const ss = cc.W / sel.w, uv = llToSel(sel, wallHandle.getLatLng());
+      wall.off = [uv[0] * ss, uv[1] * ss];
+      wallDragging = true; updateSelInfo(); wallDragging = false;
+    });
+  } else if (!wallDragging) wallHandle.setLatLng(center);
+  const cov = wallCoverage(c);
+  const [ww, wh] = wallSizeMm();
+  const n = c.lay.rows * c.lay.cols;
+  let txt = `Wall: ${(ww / 1000).toFixed(2)} × ${(wh / 1000).toFixed(2)} m. It covers ${cov.n} of ${n} tile${n > 1 ? 's' : ''}`;
+  if (n > 1) txt += ` (${c.lay.tw.toFixed(0)} × ${c.lay.th.toFixed(0)} mm each)`;
+  txt += '.';
+  if (cov.outside) txt += ' Part of the wall is outside the zone: click "Fit zone to wall" or make the total size bigger.';
+  $('wallInfo').textContent = txt;
+  $('wallInfo').dataset.kind = cov.outside ? 'warn' : '';
+}
+let wallDragging = false;
+function loadWallFile(file) {
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const res = parseDXF(String(rd.result));
+      if (!res.paths.length) throw new Error('No lines, polylines, arcs or circles were found in this DXF.');
+      const bbox = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of res.paths) for (const q of p.pts) { bbox[0] = Math.min(bbox[0], q[0]); bbox[1] = Math.min(bbox[1], q[1]); bbox[2] = Math.max(bbox[2], q[0]); bbox[3] = Math.max(bbox[3], q[1]); }
+      wall = { name: file.name, paths: res.paths, bbox, fileUnits: res.units, off: [0, 0] };
+      $('wallUnits').value = 'auto';
+      $('wallUnitsAuto').textContent = `From file (${res.units || 'not set, using mm'})`;
+      const skipped = Object.entries(res.skipped).filter(([t]) => !['TEXT', 'MTEXT', 'DIMENSION', 'HATCH', 'POINT', 'SOLID', 'VIEWPORT', 'LEADER', 'MLEADER'].includes(t));
+      $('wallTools').hidden = false;
+      updateSelInfo();
+      setStatus(`Loaded ${file.name}: ${res.paths.length} outlines.` + (skipped.length ? ` Skipped: ${skipped.map(([t, k]) => k + ' ' + t).join(', ')}.` : ''), 'ok');
+    } catch (e) {
+      setStatus('Could not read that DXF: ' + e.message + ' Save it as an ASCII DXF and try again.', 'warn');
+    }
+  };
+  rd.readAsText(file);
+}
+$('wallFile').addEventListener('change', () => { const f = $('wallFile').files[0]; if (f) loadWallFile(f); $('wallFile').value = ''; });
+$('wallUnits').addEventListener('change', updateSelInfo);
+$('wallCenter').addEventListener('click', () => { if (wall) { wall.off = [0, 0]; updateSelInfo(); } });
+$('wallFit').addEventListener('click', () => {
+  // Resize the zone to the wall, keeping the print scale, so the tiles cover exactly the wall's bounding box.
+  const c = currentLayout(); if (!wall || !c) return;
+  const s = c.W / sel.w, [ww, wh] = wallSizeMm();
+  const center = selToLL(sel, wall.off[0] / s, wall.off[1] / s);
+  $('size').value = Math.ceil(Math.max(ww, wh));
+  wall.off = [0, 0];
+  setSel(Object.assign({}, sel, { c: center, w: ww / s, h: wh / s }));
+});
+$('wallRemove').addEventListener('click', () => { wall = null; $('wallTools').hidden = true; $('wallInfo').textContent = ''; updateSelInfo(); });
 
 const mapEl = $('map');
 function startDraw() {
@@ -721,7 +843,9 @@ async function generate() {
   // Split into printer-bed tiles along grid-cell boundaries so neighbours share exact edge heights.
   const lay = tileLayout(Wmm, Hmm, opts.bedW, opts.bedD, opts.margin);
   const tiles = [];
+  const cov = wall && $('wallOnly').checked ? wallCoverage({ W: Wmm, H: Hmm, lay }) : null;
   for (let rj = 0; rj < lay.rows; rj++) for (let c = 0; c < lay.cols; c++) {
+    if (cov && !cov.covered[(lay.rows - 1 - rj) * lay.cols + c]) continue;
     const i0 = Math.round(c * nx / lay.cols), i1 = Math.round((c + 1) * nx / lay.cols);
     const j0 = Math.round(rj * ny / lay.rows), j1 = Math.round((rj + 1) * ny / lay.rows);
     const tx = i1 - i0, ty = j1 - j0;

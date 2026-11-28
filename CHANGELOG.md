@@ -1,7 +1,8 @@
 # Changelog
 
-All versions were built on 2026-11-27.
+Versions v1 to v5 were built on 2026-11-27, and v6 on 2026-11-28.
 
+- **v6: wall DXF overlay.** Load a DXF of a wall to see which tiles you need, drawn at print scale on the grid. Covered tiles are highlighted and counted, windows count as holes, the units can be overridden, the wall can be dragged, the zone can be fit to the wall, and only covered tiles can be built.
 - **v5: smooth outlines.** Roads, water and parks are traced with marching squares on an anti-aliased coverage field instead of being built from grid cells.
 - **v4: rotation.** The zone can be rotated with a round handle or an angle box. The tile grid and the model follow the rotated zone.
 - **v3: move and resize.** Drag the zone to move it, and drag a corner handle to resize it.

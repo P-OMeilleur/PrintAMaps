@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node build.js",
     "start": "./scripts/start-printamaps.sh",
-    "test": "node test/run.js && node test/drag.js && node test/rot.js"
+    "test": "node test/run.js && node test/drag.js && node test/rot.js && node test/wall.js"
   },
   "keywords": [],
   "author": "",

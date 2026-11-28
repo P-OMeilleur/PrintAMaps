@@ -50,6 +50,14 @@ select { font: 13px var(--f-body); width: 100%; padding: 7px 9px; border: 1px so
 .sel-handle { cursor: grab; }
 .sel-rot { background: #e4572e; color: #fff; border-radius: 50%; font: 700 15px/22px var(--f-body); text-align: center; cursor: grab; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .rot { display: grid; grid-template-columns: 1fr 80px auto; gap: 8px; align-items: center; }
+.tile-off { opacity: 0.35 !important; }
+.wall-handle { background: #2a7de1; color: #fff; border-radius: 50%; font: 700 15px/24px var(--f-body); text-align: center; cursor: grab; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.wall-tools { display: flex; flex-direction: column; gap: 10px; }
+#wallInfo[data-kind=warn] { color: var(--warn); }
+.filebtn { position: relative; display: block; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.filebtn span { display: block; text-align: center; font: 600 13px var(--f-body); border-radius: 6px; border: 1px dashed var(--muted); background: var(--field); color: var(--ink); padding: 8px 12px; }
+.filebtn input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile-label { font: 700 12px/18px var(--f-mono); color: #fff; background: #e4572e; border-radius: 4px; text-align: center; opacity: 0.9; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
 label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -150,6 +158,28 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
           <label class="f">Min building height (mm)<input id="bMin" type="number" value="1" min="0" max="10" step="0.2"></label>
         </div>
       </details>
+    </section>
+
+    <section>
+      <h2>4 · Wall outline (optional)</h2>
+      <p class="info" style="margin:0">Load a DXF of your wall to see which tiles you need to cover it. It is drawn at print scale on the tile grid.</p>
+      <label class="filebtn"><input id="wallFile" type="file" accept=".dxf"><span>Load DXF…</span></label>
+      <div id="wallTools" class="wall-tools" hidden>
+        <label class="f">DXF units
+          <select id="wallUnits">
+            <option value="auto" id="wallUnitsAuto">From file</option>
+            <option value="mm">Millimetres</option><option value="cm">Centimetres</option><option value="m">Metres</option>
+            <option value="in">Inches</option><option value="ft">Feet</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="wallFit" type="button">Fit zone to wall</button>
+          <button id="wallCenter" type="button">Center</button>
+          <button id="wallRemove" type="button">Remove</button>
+        </div>
+        <label class="c"><input id="wallOnly" type="checkbox" checked> Only build tiles the wall covers</label>
+        <div id="wallInfo" class="info"></div>
+      </div>
     </section>
 
     <section>

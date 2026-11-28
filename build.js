@@ -11,7 +11,7 @@ const libs = [
 let html = fs.readFileSync(__dirname + '/src/index.html', 'utf8');
 html = html.replace('/*LEAFLET_CSS*/', () => r('leaflet/dist/leaflet.css'))
   .replace('<!--LIBS-->', () => libs)
-  .replace('/*APP_JS*/', () => fs.readFileSync(__dirname + '/src/app.js', 'utf8'));
+  .replace('/*APP_JS*/', () => fs.readFileSync(__dirname + '/src/dxf.js', 'utf8') + '\n' + fs.readFileSync(__dirname + '/src/app.js', 'utf8'));
 fs.mkdirSync(__dirname + '/dist', { recursive: true });
 fs.writeFileSync(__dirname + '/dist/index.html', html);
 console.log('dist/index.html', (html.length / 1024).toFixed(0) + ' KB');
