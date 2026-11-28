@@ -56,6 +56,8 @@ select { font: 13px var(--f-body); width: 100%; padding: 7px 9px; border: 1px so
 #wallInfo[data-kind=warn] { color: var(--warn); }
 .filebtn { position: relative; display: block; }
 .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.proj .filebtn span { border: 1px solid var(--line); }
+.proj .row > #projNew { flex: 0 0 auto; }
 .filebtn span { display: block; text-align: center; font: 600 13px var(--f-body); border-radius: 6px; border: 1px dashed var(--muted); background: var(--field); color: var(--ink); padding: 8px 12px; }
 .filebtn input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile-label { font: 700 12px/18px var(--f-mono); color: #fff; background: #e4572e; border-radius: 4px; text-align: center; opacity: 0.9; }
@@ -95,6 +97,15 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
   <aside>
     <div class="brand"><h1>Print<b>A</b>Maps</h1><span>map → 3MF</span></div>
     <p class="lede">Select a piece of the world and get a multi-color 3D print file: terrain, roads, water, parks and buildings as separate parts.</p>
+
+    <section class="proj">
+      <div class="row">
+        <button id="projSave" type="button" title="Download a project file with the zone, tile grid settings and wall DXF">Save project</button>
+        <label class="filebtn"><input id="projFile" type="file" accept=".json,application/json" aria-label="Open project"><span>Open project…</span></label>
+        <button id="projNew" type="button" title="Clear the wall and start from the current map view">New</button>
+      </div>
+      <p class="info" style="margin:0">Your work is also kept in this browser and comes back when you reopen the app.</p>
+    </section>
 
     <section>
       <h2>1 · Area</h2>

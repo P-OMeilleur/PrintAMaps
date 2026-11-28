@@ -2,3 +2,4 @@ node_modules/
 test/*.png
 test/*.3mf
 *.log
+test/*.printamaps.json

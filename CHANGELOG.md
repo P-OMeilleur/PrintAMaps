@@ -1,7 +1,8 @@
 # Changelog
 
-Versions v1 to v5 were built on 2026-11-27, and v6 on 2026-11-28.
+Versions v1 to v5 were built on 2026-11-27, and v6 and v7 on 2026-11-28.
 
+- **v7: save and open projects.** Save project downloads a file with the map view, the zone (position, size and rotation), every setting, and the wall DXF with its units and position. Open project restores it. The current work is also kept in the browser and restored when the app reopens; New starts over.
 - **v6: wall DXF overlay.** Load a DXF of a wall to see which tiles you need, drawn at print scale on the grid. Covered tiles are highlighted and counted, windows count as holes, the units can be overridden, the wall can be dragged, the zone can be fit to the wall, and only covered tiles can be built.
 - **v5: smooth outlines.** Roads, water and parks are traced with marching squares on an anti-aliased coverage field instead of being built from grid cells.
 - **v4: rotation.** The zone can be rotated with a round handle or an angle box. The tile grid and the model follow the rotated zone.

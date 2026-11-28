@@ -717,6 +717,8 @@ select { font: 13px var(--f-body); width: 100%; padding: 7px 9px; border: 1px so
 #wallInfo[data-kind=warn] { color: var(--warn); }
 .filebtn { position: relative; display: block; }
 .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.proj .filebtn span { border: 1px solid var(--line); }
+.proj .row > #projNew { flex: 0 0 auto; }
 .filebtn span { display: block; text-align: center; font: 600 13px var(--f-body); border-radius: 6px; border: 1px dashed var(--muted); background: var(--field); color: var(--ink); padding: 8px 12px; }
 .filebtn input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile-label { font: 700 12px/18px var(--f-mono); color: #fff; background: #e4572e; border-radius: 4px; text-align: center; opacity: 0.9; }
@@ -756,6 +758,15 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
   <aside>
     <div class="brand"><h1>Print<b>A</b>Maps</h1><span>map → 3MF</span></div>
     <p class="lede">Select a piece of the world and get a multi-color 3D print file: terrain, roads, water, parks and buildings as separate parts.</p>
+
+    <section class="proj">
+      <div class="row">
+        <button id="projSave" type="button" title="Download a project file with the zone, tile grid settings and wall DXF">Save project</button>
+        <label class="filebtn"><input id="projFile" type="file" accept=".json,application/json" aria-label="Open project"><span>Open project…</span></label>
+        <button id="projNew" type="button" title="Clear the wall and start from the current map view">New</button>
+      </div>
+      <p class="info" style="margin:0">Your work is also kept in this browser and comes back when you reopen the app.</p>
+    </section>
 
     <section>
       <h2>1 · Area</h2>
@@ -2277,6 +2288,7 @@ function updateSelInfo() {
   if (Math.max(c.a.w, c.a.h) > 8000) txt += ' Large area: OpenStreetMap download may be slow, consider turning off buildings.';
   $('selInfo').textContent = txt;
   drawWall(c);
+  autosave();
 }
 
 // ---------- Wall outline overlay (DXF) ----------
@@ -2356,20 +2368,26 @@ function drawWall(c) {
   $('wallInfo').dataset.kind = cov.outside ? 'warn' : '';
 }
 let wallDragging = false;
+// Load a wall from DXF text. opts (used when reopening a project): { units, off, quiet }
+function loadWallText(text, name, opts) {
+  opts = opts || {};
+  const res = parseDXF(String(text));
+  if (!res.paths.length) throw new Error('No lines, polylines, arcs or circles were found in this DXF.');
+  const bbox = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const p of res.paths) for (const q of p.pts) { bbox[0] = Math.min(bbox[0], q[0]); bbox[1] = Math.min(bbox[1], q[1]); bbox[2] = Math.max(bbox[2], q[0]); bbox[3] = Math.max(bbox[3], q[1]); }
+  wall = { name, text: String(text), paths: res.paths, bbox, fileUnits: res.units, off: opts.off ? [+opts.off[0] || 0, +opts.off[1] || 0] : [0, 0] };
+  $('wallUnitsAuto').textContent = `From file (${res.units || 'not set, using mm'})`;
+  $('wallUnits').value = opts.units && UNIT_MM[opts.units] ? opts.units : 'auto';
+  $('wallTools').hidden = false;
+  if (!opts.quiet) updateSelInfo();
+  return res;
+}
 function loadWallFile(file) {
   const rd = new FileReader();
   rd.onload = () => {
     try {
-      const res = parseDXF(String(rd.result));
-      if (!res.paths.length) throw new Error('No lines, polylines, arcs or circles were found in this DXF.');
-      const bbox = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const p of res.paths) for (const q of p.pts) { bbox[0] = Math.min(bbox[0], q[0]); bbox[1] = Math.min(bbox[1], q[1]); bbox[2] = Math.max(bbox[2], q[0]); bbox[3] = Math.max(bbox[3], q[1]); }
-      wall = { name: file.name, paths: res.paths, bbox, fileUnits: res.units, off: [0, 0] };
-      $('wallUnits').value = 'auto';
-      $('wallUnitsAuto').textContent = `From file (${res.units || 'not set, using mm'})`;
+      const res = loadWallText(rd.result, file.name);
       const skipped = Object.entries(res.skipped).filter(([t]) => !['TEXT', 'MTEXT', 'DIMENSION', 'HATCH', 'POINT', 'SOLID', 'VIEWPORT', 'LEADER', 'MLEADER'].includes(t));
-      $('wallTools').hidden = false;
-      updateSelInfo();
       setStatus(`Loaded ${file.name}: ${res.paths.length} outlines.` + (skipped.length ? ` Skipped: ${skipped.map(([t, k]) => k + ' ' + t).join(', ')}.` : ''), 'ok');
     } catch (e) {
       setStatus('Could not read that DXF: ' + e.message + ' Save it as an ASCII DXF and try again.', 'warn');
@@ -3196,9 +3214,98 @@ $('dlStl').addEventListener('click', async () => {
 // Swatches next to layer toggles
 document.querySelectorAll('[data-sw]').forEach((el) => { const l = LAYERS.find((x) => x.id === el.dataset.sw); if (l) el.style.background = l.color; });
 
-selectionFromView();
-setStatus('Pan to a place, draw an area (or keep the one shown), then generate.');
-window.PrintAMaps = { get sel() { return sel; }, generate, build3MF, stlBinary, setSelection, map, get current() { return current; } };
+// ---------- Project: save / open / autosave ----------
+// A project file holds the map view, the zone (center, size, rotation), every setting in the sidebar,
+// and the wall DXF itself (its text, units and position), so it reopens exactly as it was.
+const PROJECT_FIELDS = ['square', 'useBuildings', 'useRoads', 'useMinor', 'useWater', 'useGreen', 'bedPreset', 'bedW', 'bedD', 'bedMargin',
+  'size', 'baseH', 'exag', 'bScale', 'res', 'layerH', 'roadMin', 'bMin', 'wallOnly'];
+const AUTOSAVE_KEY = 'printamaps.autosave.v1';
+var restoring = false, autosaveTimer = null; // var: updateSelInfo may call autosave() early
+function projectState() {
+  const v = map.getCenter(), settings = {};
+  for (const id of PROJECT_FIELDS) { const el = $(id); if (el) settings[id] = el.type === 'checkbox' ? el.checked : el.value; }
+  return {
+    app: 'PrintAMaps', format: 1, savedAt: new Date().toISOString(),
+    view: { lat: v.lat, lng: v.lng, zoom: map.getZoom() },
+    zone: sel ? { lat: sel.c.lat, lng: sel.c.lng, w: sel.w, h: sel.h, angle: sel.a } : null,
+    settings,
+    wall: wall ? { name: wall.name, units: $('wallUnits').value, off: wall.off.slice(), dxf: wall.text } : null,
+  };
+}
+function applyProject(p) {
+  if (!p || p.app !== 'PrintAMaps' || !p.settings) throw new Error('This is not a PrintAMaps project file.');
+  restoring = true;
+  try {
+    for (const id of PROJECT_FIELDS) {
+      const el = $(id), v = p.settings[id];
+      if (!el || v === undefined) continue;
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    }
+    if (p.view && isFinite(p.view.lat) && isFinite(p.view.lng)) map.setView([p.view.lat, p.view.lng], p.view.zoom || 15, { animate: false });
+    wall = null; $('wallTools').hidden = true; $('wallInfo').textContent = '';
+    let wallErr = null;
+    if (p.wall && p.wall.dxf) {
+      try { loadWallText(p.wall.dxf, p.wall.name || 'wall.dxf', { units: p.wall.units, off: p.wall.off, quiet: true }); }
+      catch (e) { wallErr = e.message; }
+    }
+    const z = p.zone;
+    if (z && isFinite(z.lat) && isFinite(z.lng) && z.w > 0 && z.h > 0) setSel({ c: L.latLng(z.lat, z.lng), w: +z.w, h: +z.h, a: +z.angle || 0 });
+    else updateSelInfo();
+    return { wallErr, wallMissing: !!(p.wall && !p.wall.dxf) };
+  } finally { restoring = false; }
+}
+function autosave() {
+  if (restoring) return;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => {
+    const st = projectState();
+    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(st)); }
+    catch (e) {
+      // Too big for browser storage (a very large DXF): keep everything except the DXF text.
+      try { if (st.wall) st.wall.dxf = null; localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(st)); } catch (e2) { /* storage unavailable */ }
+    }
+  }, 400);
+}
+function projectFileName() {
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const stem = wall ? wall.name.replace(/\.dxf$/i, '').replace(/[^\w.-]+/g, '_') : 'project';
+  return `printamaps_${stem}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.printamaps.json`;
+}
+$('projSave').addEventListener('click', () => {
+  download(new TextEncoder().encode(JSON.stringify(projectState(), null, 1)), projectFileName(), 'application/json');
+  setStatus('Project saved. Use "Open project" to load it again later.' + (wall ? ' The wall DXF is included in the file.' : ''), 'ok');
+});
+$('projFile').addEventListener('change', () => {
+  const f = $('projFile').files[0]; $('projFile').value = '';
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const r = applyProject(JSON.parse(String(rd.result)));
+      autosave();
+      setStatus(`Opened ${f.name}.` + (r.wallErr ? ' The wall DXF in it could not be read: ' + r.wallErr : ''), r.wallErr ? 'warn' : 'ok');
+    } catch (e) {
+      setStatus('Could not open that project: ' + (e instanceof SyntaxError ? 'the file is not valid JSON.' : e.message), 'warn');
+    }
+  };
+  rd.readAsText(f);
+});
+$('projNew').addEventListener('click', () => {
+  try { localStorage.removeItem(AUTOSAVE_KEY); } catch (e) { /* ignore */ }
+  wall = null; $('wallTools').hidden = true; $('wallInfo').textContent = '';
+  $('wallUnits').value = 'auto';
+  selectionFromView();
+  setStatus('Started a new project. Your saved project files are not affected.', 'ok');
+});
+document.querySelector('aside').addEventListener('input', autosave);
+document.querySelector('aside').addEventListener('change', autosave);
+map.on('moveend', autosave);
+
+let restored = null;
+try { const raw = localStorage.getItem(AUTOSAVE_KEY); if (raw) restored = applyProject(JSON.parse(raw)); } catch (e) { restored = null; }
+if (!restored) selectionFromView();
+setStatus(restored ? 'Your last session was restored.' + (restored.wallMissing ? ' The wall DXF was too large to keep in the browser: load it again or open your saved project file.' : '') : 'Pan to a place, draw an area (or keep the one shown), then generate.');
+window.PrintAMaps = { get sel() { return sel; }, get wall() { return wall; }, projectState, applyProject, generate, build3MF, stlBinary, setSelection, map, get current() { return current; } };
 })();
 </script>
 </body>
