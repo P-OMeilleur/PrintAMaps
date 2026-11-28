@@ -388,6 +388,18 @@ function setStatus(msg, kind) {
   el.dataset.kind = kind || '';
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// Progress bar under the Generate button. frac in 0..1; busy = waiting on the network (animated stripes).
+function setProgress(frac, msg, busy) {
+  const box = $('progress');
+  if (frac == null) { box.hidden = true; return; }
+  const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+  box.hidden = false;
+  box.classList.toggle('busy', !!busy);
+  $('progressFill').style.width = pct + '%';
+  $('progressPct').textContent = pct + '%';
+  box.setAttribute('aria-valuenow', pct);
+  if (msg) setStatus(msg);
+}
 
 // ---------- Elevation (Terrarium tiles) ----------
 function lon2tx(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
@@ -408,7 +420,7 @@ async function loadTile(z, x, y) {
   for (let i = 0; i < out.length; i++) out[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
   return out;
 }
-async function buildElevationSampler(b, cellMeters) {
+async function buildElevationSampler(b, cellMeters, onProgress) {
   const latc = (b.n + b.s) / 2;
   let z = Math.ceil(Math.log2(156543.03 * Math.cos(latc * Math.PI / 180) / Math.max(cellMeters, 1)));
   z = Math.max(1, Math.min(15, z));
@@ -421,11 +433,13 @@ async function buildElevationSampler(b, cellMeters) {
   }
   const W = (x1 - x0 + 1) * 256, H = (y1 - y0 + 1) * 256;
   const grid = new Float32Array(W * H);
-  const jobs = [];
+  const jobs = [], nJobs = (x1 - x0 + 1) * (y1 - y0 + 1);
+  let done = 0;
   for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
     jobs.push(loadTile(z, tx, ty).then((t) => {
       const ox = (tx - x0) * 256, oy = (ty - y0) * 256;
       for (let r = 0; r < 256; r++) grid.set(t.subarray(r * 256, r * 256 + 256), (oy + r) * W + ox);
+      if (onProgress) onProgress(++done, nJobs);
     }));
   }
   await Promise.all(jobs);
@@ -763,8 +777,9 @@ async function generate() {
   // [lon, lat] -> model mm in the (possibly rotated) zone frame, origin at its bottom-left corner
   const toMM = (ll) => { const x = (ll[0] - S.c.lng) * kx, y = (ll[1] - S.c.lat) * ky; return [(x * ct + y * st + wM / 2) * s, (-x * st + y * ct + hM / 2) * s]; };
 
-  setStatus('Downloading elevation…');
-  const elevP = buildElevationSampler(b, cx / s);
+  // Progress: elevation 0-20%, OpenStreetMap 20-32%, layer masks 32-40%, tiles 40-97%, preview 97-100%.
+  setProgress(0.01, 'Downloading elevation…', true);
+  const elevP = buildElevationSampler(b, cx / s, (k, n) => setProgress(0.2 * k / n, `Downloading elevation (${k} of ${n} map tiles)…`, k < n));
   const osmP = fetchOSM(b, opts);
   const elevAt = await elevP;
 
@@ -786,11 +801,10 @@ async function generate() {
     return (zT[k] * (1 - u) + zT[k + 1] * u) * (1 - v) + (zT[k + nx + 1] * (1 - u) + zT[k + nx + 2] * u) * v;
   };
 
-  setStatus('Downloading OpenStreetMap features…');
+  setProgress(0.22, 'Downloading OpenStreetMap features (roads, water, parks, buildings)…', true);
   const osm = await osmP;
   const feats = classify(osm, opts);
-  await tick();
-  setStatus(`Building model (${feats.buildings.length} buildings, ${feats.roads.length} roads)…`);
+  setProgress(0.32, `Drawing layers (${feats.buildings.length} buildings, ${feats.roads.length} roads)…`);
   await tick();
 
   // Rasterize area layers with anti-aliasing into a per-vertex coverage field (pixel centers on grid vertices).
@@ -821,9 +835,13 @@ async function generate() {
     }
   };
   const bMask = raster((g) => pathPolys(g, feats.buildings.map((x) => x.rings)));
+  setProgress(0.34); await tick();
   const rMask = raster((g) => strokeLines(g, feats.roads));
+  setProgress(0.36); await tick();
   const wMask = raster((g) => { pathPolys(g, feats.waterPolys); strokeLines(g, feats.waterLines); });
+  setProgress(0.38); await tick();
   const gMask = raster((g) => pathPolys(g, feats.green));
+  setProgress(0.40); await tick();
   // Priority: buildings > roads > water > parks. Taking the min with the negated higher layer
   // makes neighbouring outlines meet at the same points.
   for (let k = 0; k < NV; k++) {
@@ -851,6 +869,15 @@ async function generate() {
   const lay = tileLayout(Wmm, Hmm, opts.bedW, opts.bedD, opts.margin);
   const tiles = [];
   const cov = wall && $('wallOnly').checked ? wallCoverage({ W: Wmm, H: Hmm, lay }) : null;
+  const nBuild = cov ? cov.n : lay.rows * lay.cols;
+  const many = lay.rows * lay.cols > 1;
+  // step: 0..5 parts done of the current tile
+  const tileProg = async (step) => {
+    const k = tiles.length;
+    setProgress(0.40 + 0.57 * (k + step / 5) / Math.max(1, nBuild),
+      many ? `Building tile ${k + 1} of ${nBuild}${step ? '' : '…'}${step ? ` (${['', 'terrain', 'roads', 'water', 'parks'][step]} done)…` : ''}` : `Building the model (${['terrain', 'roads', 'water', 'parks', 'buildings'][step]})…`);
+    await tick();
+  };
   for (let rj = 0; rj < lay.rows; rj++) for (let c = 0; c < lay.cols; c++) {
     if (cov && !cov.covered[(lay.rows - 1 - rj) * lay.cols + c]) continue;
     const i0 = Math.round(c * nx / lay.cols), i1 = Math.round((c + 1) * nx / lay.cols);
@@ -862,10 +889,15 @@ async function generate() {
     const meshes = {};
     for (const L0 of LAYERS) meshes[L0.id] = new Mesh(L0.id, L0.name, L0.color);
     const sT = subV(zT);
+    await tileProg(0);
     terrainMesh(meshes.terrain, tx, ty, cx, cy, sT);
+    await tileProg(1);
     contourMesh(meshes.roads, subV(rMask), tx, ty, cx, cy, subV(zL), sT);
+    await tileProg(2);
     contourMesh(meshes.water, subV(wMask), tx, ty, cx, cy, subV(zLw), sT);
+    await tileProg(3);
     contourMesh(meshes.green, subV(gMask), tx, ty, cx, cy, subV(zLw), sT);
+    await tileProg(4);
     let nb = 0;
     for (const bd of bldg) {
       const rings = bd.rings.map((r) => cleanRing(clipRing(r, x0, y0, x0 + tw, y0 + th)).map((p) => [p[0] - x0, p[1] - y0])).filter((r) => r.length >= 3);
@@ -878,7 +910,7 @@ async function generate() {
       x0, y0, sizeMm: [tw, th], buildings: nb,
       meshes: LAYERS.map((l) => meshes[l.id].finalize()).filter((m) => m.triCount > 0),
     });
-    setStatus(`Building tile ${tiles.length} of ${lay.rows * lay.cols}…`);
+    setProgress(0.40 + 0.57 * tiles.length / Math.max(1, nBuild));
     await tick();
   }
   tiles.sort((a, b2) => a.row - b2.row || a.col - b2.col);
@@ -1062,10 +1094,12 @@ $('genBtn').addEventListener('click', async () => {
   try {
     const t0 = performance.now();
     current = await generate();
+    setProgress(0.98, 'Showing the 3D preview…'); await tick();
     renderLegend(current);
     $('tabPreview').disabled = false;
     showTab('preview');
     showPreview(current);
+    setProgress(1);
     $('dl3mf').disabled = false; $('dlStl').disabled = false;
     const nt = current.tiles.length;
     $('dl3mf').textContent = nt > 1 ? `Download ${nt} tiles (3MF .zip)` : 'Download 3MF';
@@ -1073,7 +1107,7 @@ $('genBtn').addEventListener('click', async () => {
   } catch (e) {
     console.error(e);
     setStatus(e.message || String(e), 'warn');
-  } finally { btn.disabled = false; }
+  } finally { btn.disabled = false; setTimeout(() => { if (!btn.disabled) setProgress(null); }, 1200); }
 });
 $('dl3mf').addEventListener('click', async () => {
   if (!current) return;
@@ -1085,11 +1119,13 @@ $('dl3mf').addEventListener('click', async () => {
     return;
   }
   const files = {};
-  for (const t of current.tiles) {
-    setStatus(`Packing tile ${t.label}…`); await tick();
+  for (const [k, t] of current.tiles.entries()) {
+    setProgress(0.95 * k / current.tiles.length, `Packing tile ${t.label} (${k + 1} of ${current.tiles.length})…`); await tick();
     files[`${baseName(current)}_${t.label}.3mf`] = [build3MF(t, bw, bd), { level: 0 }];
   }
+  setProgress(0.97, 'Zipping…'); await tick();
   download(fflate.zipSync(files), baseName(current) + `_${current.tiles.length}tiles_3mf.zip`, 'application/zip');
+  setProgress(1); setTimeout(() => setProgress(null), 1200);
   setStatus(`ZIP saved with ${current.tiles.length} 3MF files, one per tile (A1 is the top-left tile). Each fits your bed and has one part per color.`, 'ok');
 });
 $('dlStl').addEventListener('click', async () => {
@@ -1097,11 +1133,14 @@ $('dlStl').addEventListener('click', async () => {
   setStatus('Packing STL files…'); await tick();
   const files = {};
   const multi = current.tiles.length > 1;
-  for (const t of current.tiles) {
+  for (const [n, t] of current.tiles.entries()) {
     t.meshes.forEach((m, k) => { files[(multi ? t.label + '/' : '') + `${k + 1}_${m.id}.stl`] = stlBinary(m); });
+    if (multi) setProgress(0.8 * (n + 1) / current.tiles.length, `Packing STL files (tile ${n + 1} of ${current.tiles.length})…`);
     await tick();
   }
+  if (multi) { setProgress(0.85, 'Zipping…'); await tick(); }
   download(fflate.zipSync(files, { level: 6 }), baseName(current) + '_stl.zip', 'application/zip');
+  if (multi) { setProgress(1); setTimeout(() => setProgress(null), 1200); }
   setStatus(multi ? 'ZIP saved with a folder per tile and one STL per color inside.' : 'ZIP saved with one STL per color. Import them together as one multi-part object.', 'ok');
 });
 

@@ -50,7 +50,7 @@ npm run build        # writes dist/index.html from src/
 - `src/dxf.js`: a small DXF reader for 2D outlines.
 - `src/app.js`: all app logic (map selection, data download, mesh building, 3MF and STL export, 3D preview).
 - `src/index.html`: page layout and styles. `build.js` inlines the libraries and `app.js` into one HTML file.
-- `test/`: Playwright checks. `run.js` generates a model with mock OpenStreetMap data and checks that every part is watertight and that tile seams match. `drag.js` covers move and resize, `rot.js` covers rotation, `wall.js` covers the DXF wall overlay, and `project.js` covers saving, opening and restoring projects. Install Playwright to run them (`npm i -D playwright`, then `npm test`).
+- `test/`: Playwright checks. `run.js` generates a model with mock OpenStreetMap data and checks that every part is watertight and that tile seams match. `drag.js` covers move and resize, `rot.js` covers rotation, `wall.js` covers the DXF wall overlay, `project.js` covers saving, opening and restoring projects, and `progress.js` covers the progress bar. Install Playwright to run them (`npm i -D playwright`, then `npm test`).
 - `patches/`: the scripts used to update the installed copy in place between versions. Each one checks the file's hash before and after it applies.
 
 ### How the model is built

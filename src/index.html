@@ -65,6 +65,14 @@ label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; colo
 label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
 .info { font: 12px/1.5 var(--f-mono); color: var(--muted); }
+.progress { display: flex; align-items: center; gap: 8px; }
+.progress[hidden] { display: none; }
+.progress .track { flex: 1; height: 10px; border-radius: 5px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
+.progress .fill { height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+.progress.busy .fill { background-image: linear-gradient(45deg, rgba(255,255,255,.35) 25%, transparent 25%, transparent 50%, rgba(255,255,255,.35) 50%, rgba(255,255,255,.35) 75%, transparent 75%); background-size: 16px 16px; animation: pm-stripes .8s linear infinite; }
+@keyframes pm-stripes { to { background-position: 16px 0; } }
+@media (prefers-reduced-motion: reduce) { .progress .fill { transition: none; } .progress.busy .fill { animation: none; } }
+#progressPct { font: 600 12px var(--f-mono, monospace); min-width: 3.2em; text-align: right; color: var(--muted); }
 #status { font-size: 13px; padding: 10px 12px; border-radius: 6px; background: var(--field); border: 1px solid var(--line); }
 #status[data-kind=ok] { color: var(--ok); }
 #status[data-kind=warn] { color: var(--warn); }
@@ -195,6 +203,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 
     <section>
       <button id="genBtn" class="primary" type="button">Generate 3D model</button>
+      <div id="progress" class="progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div class="track"><div id="progressFill" class="fill"></div></div><span id="progressPct">0%</span></div>
       <div id="status" role="status" aria-live="polite"></div>
       <div class="row">
         <button id="dl3mf" type="button" disabled>Download 3MF</button>
