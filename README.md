@@ -14,6 +14,7 @@ PrintAMaps runs entirely in your browser. It builds a 3D model of the area you s
 - **Printer-sized tiles:** choose your printer bed and a total size. If the map is bigger than the bed, it is split into a grid of tiles (A1 is top left). Heights match exactly along shared edges, so tiles line up.
 - **Wall planning (DXF):** load a DXF of your wall (lines, polylines, arcs, circles, blocks). It is drawn on the tile grid at print scale, so 1 mm of wall equals 1 mm of print. Tiles the wall touches are highlighted and counted, and outlines inside another outline (like a window) count as holes. **Fit zone to wall** sizes the print to the wall, and **Only build tiles the wall covers** skips the rest. Try it with `docs/samples/sample-wall.dxf`.
 - **Projects:** **Save project** downloads a `.printamaps.json` file with the zone, tile grid settings and the wall DXF (including where you moved it). **Open project** loads it back. Your current work is also kept in the browser and comes back when you reopen the app; **New** starts over.
+- **Saved map data:** elevation and OpenStreetMap downloads are kept in the browser, so generating the same area again (or a slightly moved zone) doesn't download them again. OpenStreetMap data is kept for 30 days. **Clear saved map data** under the Generate button empties it.
 - **Smooth outlines:** roads, water and parks are traced smoothly instead of following grid squares.
 - **Export:** one 3MF per tile (a single object with one part per color, centered on your bed), or a ZIP with one STL per color.
 - **No API keys:** every data source is free and open.
@@ -50,7 +51,7 @@ npm run build        # writes dist/index.html from src/
 - `src/dxf.js`: a small DXF reader for 2D outlines.
 - `src/app.js`: all app logic (map selection, data download, mesh building, 3MF and STL export, 3D preview).
 - `src/index.html`: page layout and styles. `build.js` inlines the libraries and `app.js` into one HTML file.
-- `test/`: Playwright checks. `run.js` generates a model with mock OpenStreetMap data and checks that every part is watertight and that tile seams match. `drag.js` covers move and resize, `rot.js` covers rotation, `wall.js` covers the DXF wall overlay, `project.js` covers saving, opening and restoring projects, and `progress.js` covers the progress bar. Install Playwright to run them (`npm i -D playwright`, then `npm test`).
+- `test/`: Playwright checks. `run.js` generates a model with mock OpenStreetMap data and checks that every part is watertight and that tile seams match. `drag.js` covers move and resize, `rot.js` covers rotation, `wall.js` covers the DXF wall overlay, `project.js` covers saving, opening and restoring projects, `progress.js` covers the progress bar, and `cache.js` covers saved map data. Install Playwright to run them (`npm i -D playwright`, then `npm test`).
 - `patches/`: the scripts used to update the installed copy in place between versions. Each one checks the file's hash before and after it applies.
 
 ### How the model is built

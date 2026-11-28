@@ -726,6 +726,8 @@ label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; colo
 label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
 .info { font: 12px/1.5 var(--f-mono); color: var(--muted); }
+.cacheline { font-size: 12px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; font-size: 12px; cursor: pointer; }
 .progress { display: flex; align-items: center; gap: 8px; }
 .progress[hidden] { display: none; }
 .progress .track { flex: 1; height: 10px; border-radius: 5px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
@@ -872,6 +874,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
       </div>
       <ul id="legend"></ul>
       <div id="modelInfo" class="info"></div>
+      <div class="cacheline"><span id="cacheInfo" class="info"></span> <button id="cacheClear" class="linkbtn" type="button" hidden>Clear saved map data</button></div>
     </section>
 
     <div class="foot">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Elevation: Terrarium tiles, Mapzen / AWS Open Data. Everything is computed in your browser.</div>
@@ -2522,18 +2525,96 @@ function lat2ty(lat, z) {
   const r = lat * Math.PI / 180;
   return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z);
 }
-async function loadTile(z, x, y) {
-  const url = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('elevation tile ' + r.status);
-  const bmp = await createImageBitmap(await r.blob());
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  ctx.drawImage(bmp, 0, 0);
-  const d = ctx.getImageData(0, 0, 256, 256).data;
+// ---------- Saved map data (IndexedDB) ----------
+// Elevation tiles never change, so they are kept until the cache is cleared (oldest dropped past ELEV_MAX).
+// OpenStreetMap answers are kept for OSM_MAX_DAYS and reused for any zone inside an earlier, slightly larger download.
+const ELEV_MAX = 4000, OSM_MAX = 60, OSM_MAX_DAYS = 30, OSM_PAD = 0.1;
+let cacheDbP = null;
+function cacheDB() {
+  if (!cacheDbP) cacheDbP = new Promise((res) => {
+    try {
+      const rq = indexedDB.open('printamaps-cache', 1);
+      // elev: PNG bytes by "z/x/y" (index t = when saved). osm: small records describing each download; osmdata: the download itself.
+      rq.onupgradeneeded = () => {
+        const db = rq.result;
+        db.createObjectStore('elev').createIndex('t', 't');
+        db.createObjectStore('osm', { keyPath: 'id', autoIncrement: true });
+        db.createObjectStore('osmdata');
+      };
+      rq.onsuccess = () => res(rq.result);
+      rq.onerror = rq.onblocked = () => res(null);
+    } catch (e) { res(null); }
+  });
+  return cacheDbP;
+}
+// Run one request in a transaction; resolves to its result, or undefined if storage is unavailable.
+async function idb(store, mode, fn) {
+  const db = await cacheDB(); if (!db) return undefined;
+  return new Promise((res) => {
+    try {
+      const tx = db.transaction(store, mode), rq = fn(tx.objectStore(store));
+      tx.oncomplete = () => res(rq ? rq.result : undefined);
+      tx.onerror = tx.onabort = () => res(undefined);
+    } catch (e) { res(undefined); }
+  });
+}
+const cacheStats = { elevHit: 0, elevNet: 0, osm: '' };
+async function cacheSummary() {
+  const [elev, osm] = await Promise.all([idb('elev', 'readonly', (st) => st.count()), idb('osm', 'readonly', (st) => st.getAll())]);
+  if (elev === undefined || !osm) return null;
+  let bytes = osm.reduce((a, o) => a + (o.size || 0), 0) + elev * 60000;
+  try { const est = await navigator.storage.estimate(); if (est && est.usage) bytes = est.usage; } catch (e) { /* keep the guess */ }
+  return { elev, osm: osm.filter((o) => o.t > 0).length, bytes };
+}
+async function showCacheInfo() {
+  const c = await cacheSummary();
+  if (!c) { $('cacheInfo').textContent = 'Map data can\'t be saved in this browser, so it is downloaded each time.'; $('cacheClear').hidden = true; return; }
+  $('cacheClear').hidden = !(c.elev || c.osm);
+  $('cacheInfo').textContent = c.elev || c.osm
+    ? `Saved map data: ${c.osm} OpenStreetMap area${c.osm === 1 ? '' : 's'} and ${c.elev} elevation tile${c.elev === 1 ? '' : 's'} (${(c.bytes / 1048576).toFixed(1)} MB). Generating the same area again reuses it.`
+    : 'Downloaded map data is saved in this browser, so generating the same area again is faster.';
+}
+async function pruneCache() {
+  const n = await idb('elev', 'readonly', (st) => st.count());
+  if (n > ELEV_MAX) {
+    // Oldest first through the "t" index; only keys are read.
+    const old = await idb('elev', 'readonly', (st) => st.index('t').getAllKeys(null, n - ELEV_MAX));
+    if (old) await idb('elev', 'readwrite', (st) => { old.forEach((k) => st.delete(k)); return null; });
+  }
+  const osm = await idb('osm', 'readonly', (st) => st.getAll());
+  if (osm) {
+    const cut = Date.now() - OSM_MAX_DAYS * 864e5;
+    const drop = osm.filter((o) => o.t > 0 && o.t < cut).concat(osm.filter((o) => o.t >= cut).sort((a, b2) => b2.t - a.t).slice(OSM_MAX));
+    for (const o of drop) {
+      await idb('osm', 'readwrite', (st) => st.delete(o.id));
+      await idb('osmdata', 'readwrite', (st) => st.delete(o.id));
+    }
+  }
+}
+function decodeTerrarium(d) {
   const out = new Float32Array(256 * 256);
   for (let i = 0; i < out.length; i++) out[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
   return out;
+}
+
+async function loadTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  const hit = await idb('elev', 'readonly', (st) => st.get(key));
+  let buf = hit && hit.buf;
+  if (buf) cacheStats.elevHit++;
+  else {
+    const url = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('elevation tile ' + r.status);
+    buf = await r.arrayBuffer();
+    cacheStats.elevNet++;
+    idb('elev', 'readwrite', (st) => st.put({ buf, t: Date.now() }, key));
+  }
+  const bmp = await createImageBitmap(new Blob([buf], { type: 'image/png' }));
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(bmp, 0, 0);
+  return decodeTerrarium(ctx.getImageData(0, 0, 256, 256).data);
 }
 async function buildElevationSampler(b, cellMeters, onProgress) {
   const latc = (b.n + b.s) / 2;
@@ -2583,15 +2664,45 @@ function overpassQuery(b, opts) {
     `way["natural"~"^(wood|scrub|grassland)$"](${bb});`, `relation["landuse"="forest"](${bb});`, `relation["natural"="wood"](${bb});`);
   return `[out:json][timeout:90];(${parts.join('')});out geom;`;
 }
+const OSM_LAYERS = ['buildings', 'roads', 'water', 'green'];
 async function fetchOSM(b, opts) {
+  cacheStats.osm = '';
   if (!opts.buildings && !opts.roads && !opts.water && !opts.green) return { elements: [] };
-  const body = 'data=' + encodeURIComponent(overpassQuery(b, opts));
+  // Reuse a saved download that covers this zone and has at least the layers asked for.
+  const saved = await idb('osm', 'readonly', (st) => st.getAll());
+  if (saved) {
+    const cut = Date.now() - OSM_MAX_DAYS * 864e5;
+    const hit = saved.filter((o) => o.t >= cut && o.b.s <= b.s && o.b.w <= b.w && o.b.n >= b.n && o.b.e >= b.e && OSM_LAYERS.every((k) => !opts[k] || o.layers[k]))
+      .sort((a, b2) => b2.t - a.t)[0];
+    const data = hit && await idb('osmdata', 'readonly', (st) => st.get(hit.id));
+    if (data) {
+      const days = Math.floor((Date.now() - hit.t) / 864e5);
+      cacheStats.osm = days < 1 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+      return data;
+    }
+  }
+  // Download a slightly larger box, so moving or resizing the zone a little can reuse it next time.
+  const pw = (b.e - b.w) * OSM_PAD, ph = (b.n - b.s) * OSM_PAD;
+  const bp = { s: b.s - ph, w: b.w - pw, n: b.n + ph, e: b.e + pw };
+  const body = 'data=' + encodeURIComponent(overpassQuery(bp, opts));
   let lastErr;
   for (const url of OVERPASS) {
     try {
       const r = await fetch(url, { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      return await r.json();
+      const text = await r.text();
+      const data = JSON.parse(text);
+      const layers = {}; OSM_LAYERS.forEach((k) => { layers[k] = !!opts[k]; });
+      if (!data.remark || !/error|timed out/i.test(data.remark)) {
+        // Save the data first and only then mark its record as usable (t > 0), so a record never points to missing data.
+        idb('osm', 'readwrite', (st) => st.add({ b: bp, layers, t: 0, size: text.length })).then(async (id) => {
+          if (id === undefined) return;
+          const ok = await idb('osmdata', 'readwrite', (st) => st.put(data, id));
+          if (ok === undefined) { idb('osm', 'readwrite', (st) => st.delete(id)); return; }
+          idb('osm', 'readwrite', (st) => st.put({ id, b: bp, layers, t: Date.now(), size: text.length }));
+        });
+      }
+      return data;
     } catch (e) { lastErr = e; }
   }
   throw new Error('OpenStreetMap download failed (' + (lastErr && lastErr.message) + '). Try a smaller area or try again in a minute.');
@@ -2894,7 +3005,8 @@ async function generate() {
 
   // Progress: elevation 0-20%, OpenStreetMap 20-32%, layer masks 32-40%, tiles 40-97%, preview 97-100%.
   setProgress(0.01, 'Downloading elevation…', true);
-  const elevP = buildElevationSampler(b, cx / s, (k, n) => setProgress(0.2 * k / n, `Downloading elevation (${k} of ${n} map tiles)…`, k < n));
+  cacheStats.elevHit = 0; cacheStats.elevNet = 0;
+  const elevP = buildElevationSampler(b, cx / s, (k, n) => setProgress(0.2 * k / n, `Getting elevation (${k} of ${n} map tiles)…`, k < n));
   const osmP = fetchOSM(b, opts);
   const elevAt = await elevP;
 
@@ -2916,7 +3028,7 @@ async function generate() {
     return (zT[k] * (1 - u) + zT[k + 1] * u) * (1 - v) + (zT[k + nx + 1] * (1 - u) + zT[k + nx + 2] * u) * v;
   };
 
-  setProgress(0.22, 'Downloading OpenStreetMap features (roads, water, parks, buildings)…', true);
+  setProgress(0.22, 'Getting OpenStreetMap features (roads, water, parks, buildings)…', true);
   const osm = await osmP;
   const feats = classify(osm, opts);
   setProgress(0.32, `Drawing layers (${feats.buildings.length} buildings, ${feats.roads.length} roads)…`);
@@ -3218,7 +3330,9 @@ $('genBtn').addEventListener('click', async () => {
     $('dl3mf').disabled = false; $('dlStl').disabled = false;
     const nt = current.tiles.length;
     $('dl3mf').textContent = nt > 1 ? `Download ${nt} tiles (3MF .zip)` : 'Download 3MF';
-    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s. Download the 3MF and assign one filament per part in your slicer.`, 'ok');
+    const reused = [cacheStats.osm && `OpenStreetMap data saved ${cacheStats.osm}`, cacheStats.elevHit && `${cacheStats.elevHit} saved elevation tile${cacheStats.elevHit > 1 ? 's' : ''}`].filter(Boolean);
+    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s${reused.length ? ' (reused ' + reused.join(' and ') + ')' : ''}. Download the 3MF and assign one filament per part in your slicer.`, 'ok');
+    pruneCache().then(showCacheInfo);
   } catch (e) {
     console.error(e);
     setStatus(e.message || String(e), 'warn');
@@ -3258,6 +3372,15 @@ $('dlStl').addEventListener('click', async () => {
   if (multi) { setProgress(1); setTimeout(() => setProgress(null), 1200); }
   setStatus(multi ? 'ZIP saved with a folder per tile and one STL per color inside.' : 'ZIP saved with one STL per color. Import them together as one multi-part object.', 'ok');
 });
+
+$('cacheClear').addEventListener('click', async () => {
+  await idb('elev', 'readwrite', (st) => st.clear());
+  await idb('osm', 'readwrite', (st) => st.clear());
+  await idb('osmdata', 'readwrite', (st) => st.clear());
+  showCacheInfo();
+  setStatus('Saved map data cleared. The next Generate downloads fresh data.', 'ok');
+});
+showCacheInfo();
 
 // Swatches next to layer toggles
 document.querySelectorAll('[data-sw]').forEach((el) => { const l = LAYERS.find((x) => x.id === el.dataset.sw); if (l) el.style.background = l.color; });

@@ -65,6 +65,8 @@ label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; colo
 label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
 .info { font: 12px/1.5 var(--f-mono); color: var(--muted); }
+.cacheline { font-size: 12px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font: inherit; font-size: 12px; cursor: pointer; }
 .progress { display: flex; align-items: center; gap: 8px; }
 .progress[hidden] { display: none; }
 .progress .track { flex: 1; height: 10px; border-radius: 5px; background: var(--field); border: 1px solid var(--line); overflow: hidden; }
@@ -211,6 +213,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
       </div>
       <ul id="legend"></ul>
       <div id="modelInfo" class="info"></div>
+      <div class="cacheline"><span id="cacheInfo" class="info"></span> <button id="cacheClear" class="linkbtn" type="button" hidden>Clear saved map data</button></div>
     </section>
 
     <div class="foot">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Elevation: Terrarium tiles, Mapzen / AWS Open Data. Everything is computed in your browser.</div>
