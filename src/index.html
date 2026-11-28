@@ -62,6 +62,9 @@ select { font: 13px var(--f-body); width: 100%; padding: 7px 9px; border: 1px so
 .filebtn input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile-label { font: 700 12px/18px var(--f-mono); color: #fff; background: #e4572e; border-radius: 4px; text-align: center; opacity: 0.9; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.layerrow { display: flex; align-items: center; gap: 8px; }
+.layerrow label.c { flex: 1; }
+select.fil { flex: 0 0 auto; width: auto; padding: 4px 6px; font-size: 12px; }
 label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
 .info { font: 12px/1.5 var(--f-mono); color: var(--muted); }
@@ -136,12 +139,13 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 
     <section>
       <h2>2 · Layers (one filament each)</h2>
-      <label class="c"><input type="checkbox" checked disabled><span class="sw" data-sw="terrain"></span> Base and terrain</label>
-      <label class="c"><input id="useBuildings" type="checkbox" checked><span class="sw" data-sw="buildings"></span> Buildings</label>
-      <label class="c"><input id="useRoads" type="checkbox" checked><span class="sw" data-sw="roads"></span> Roads</label>
+      <p class="info" style="margin:0">The 3MF opens with each part already set to the filament chosen here. Give two layers the same number to print them in one color.</p>
+      <div class="layerrow"><label class="c"><input type="checkbox" checked disabled><span class="sw" data-sw="terrain"></span> Base and terrain</label><select id="fil_terrain" class="fil" aria-label="Filament for terrain"><option value="1" selected>Filament 1</option><option value="2">Filament 2</option><option value="3">Filament 3</option><option value="4">Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
+      <div class="layerrow"><label class="c"><input id="useBuildings" type="checkbox" checked><span class="sw" data-sw="buildings"></span> Buildings</label><select id="fil_buildings" class="fil" aria-label="Filament for buildings"><option value="1">Filament 1</option><option value="2">Filament 2</option><option value="3">Filament 3</option><option value="4">Filament 4</option><option value="5" selected>Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
+      <div class="layerrow"><label class="c"><input id="useRoads" type="checkbox" checked><span class="sw" data-sw="roads"></span> Roads</label><select id="fil_roads" class="fil" aria-label="Filament for roads"><option value="1">Filament 1</option><option value="2">Filament 2</option><option value="3">Filament 3</option><option value="4" selected>Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
       <label class="c"><input id="useMinor" type="checkbox"> <span style="width:14px"></span> include footpaths and tracks</label>
-      <label class="c"><input id="useWater" type="checkbox" checked><span class="sw" data-sw="water"></span> Water</label>
-      <label class="c"><input id="useGreen" type="checkbox" checked><span class="sw" data-sw="green"></span> Parks and woods</label>
+      <div class="layerrow"><label class="c"><input id="useWater" type="checkbox" checked><span class="sw" data-sw="water"></span> Water</label><select id="fil_water" class="fil" aria-label="Filament for water"><option value="1">Filament 1</option><option value="2">Filament 2</option><option value="3" selected>Filament 3</option><option value="4">Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
+      <div class="layerrow"><label class="c"><input id="useGreen" type="checkbox" checked><span class="sw" data-sw="green"></span> Parks and woods</label><select id="fil_green" class="fil" aria-label="Filament for green"><option value="1">Filament 1</option><option value="2" selected>Filament 2</option><option value="3">Filament 3</option><option value="4">Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
     </section>
 
     <section>
@@ -207,6 +211,12 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
       <button id="genBtn" class="primary" type="button">Generate 3D model</button>
       <div id="progress" class="progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div class="track"><div id="progressFill" class="fill"></div></div><span id="progressPct">0%</span></div>
       <div id="status" role="status" aria-live="polite"></div>
+      <label class="f">3MF made for
+        <select id="slicer">
+          <option value="bambu" selected>Bambu Studio / OrcaSlicer</option>
+          <option value="prusa">PrusaSlicer</option>
+        </select>
+      </label>
       <div class="row">
         <button id="dl3mf" type="button" disabled>Download 3MF</button>
         <button id="dlStl" type="button" disabled>STL per color (.zip)</button>

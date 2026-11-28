@@ -1,7 +1,8 @@
 # Changelog
 
-Versions v1 to v5 were built on 2026-11-27, and v6 to v9 on 2026-11-28.
+Versions v1 to v5 were built on 2026-11-27, and v6 to v10 on 2026-11-28.
 
+- **v10: filaments set in the 3MF.** Each layer has a filament number in section 2 (default terrain 1, parks 2, water 3, roads 4, buildings 5). The 3MF stores it per part: Metadata/model_settings.config for Bambu Studio / OrcaSlicer, or a single mesh with Metadata/Slic3r_PE_model.config volumes for PrusaSlicer (chosen with "3MF made for"). Checked by slicing the PrusaSlicer file with PrusaSlicer 2.7.
 - **v9: saved map data.** Elevation tiles and OpenStreetMap downloads are kept in the browser (IndexedDB). Generating the same zone again, a slightly moved or resized zone, or fewer layers reuses them instead of downloading. OpenStreetMap data is kept 30 days; a link under the Generate section clears it all.
 - **v8: progress bar.** Generating shows a progress bar with the current step (elevation map tiles, OpenStreetMap download, each tile and each layer). Exporting many tiles shows it too. The start script now tells the browser to check for a newer app on every load, so updates show without a hard refresh.
 - **v7: save and open projects.** Save project downloads a file with the map view, the zone (position, size and rotation), every setting, and the wall DXF with its units and position. Open project restores it. The current work is also kept in the browser and restored when the app reopens; New starts over.

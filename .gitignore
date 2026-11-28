@@ -3,3 +3,4 @@ test/*.png
 test/*.3mf
 *.log
 test/*.printamaps.json
+test/fil-*.3mf

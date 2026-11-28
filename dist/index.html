@@ -723,6 +723,9 @@ select { font: 13px var(--f-body); width: 100%; padding: 7px 9px; border: 1px so
 .filebtn input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile-label { font: 700 12px/18px var(--f-mono); color: #fff; background: #e4572e; border-radius: 4px; text-align: center; opacity: 0.9; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+.layerrow { display: flex; align-items: center; gap: 8px; }
+.layerrow label.c { flex: 1; }
+select.fil { flex: 0 0 auto; width: auto; padding: 4px 6px; font-size: 12px; }
 label.c { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.25); flex: none; }
 .info { font: 12px/1.5 var(--f-mono); color: var(--muted); }
@@ -797,12 +800,13 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 
     <section>
       <h2>2 · Layers (one filament each)</h2>
-      <label class="c"><input type="checkbox" checked disabled><span class="sw" data-sw="terrain"></span> Base and terrain</label>
-      <label class="c"><input id="useBuildings" type="checkbox" checked><span class="sw" data-sw="buildings"></span> Buildings</label>
-      <label class="c"><input id="useRoads" type="checkbox" checked><span class="sw" data-sw="roads"></span> Roads</label>
+      <p class="info" style="margin:0">The 3MF opens with each part already set to the filament chosen here. Give two layers the same number to print them in one color.</p>
+      <div class="layerrow"><label class="c"><input type="checkbox" checked disabled><span class="sw" data-sw="terrain"></span> Base and terrain</label><select id="fil_terrain" class="fil" aria-label="Filament for terrain"><option value="1" selected>Filament 1</option><option value="2">Filament 2</option><option value="3">Filament 3</option><option value="4">Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
+      <div class="layerrow"><label class="c"><input id="useBuildings" type="checkbox" checked><span class="sw" data-sw="buildings"></span> Buildings</label><select id="fil_buildings" class="fil" aria-label="Filament for buildings"><option value="1">Filament 1</option><option value="2">Filament 2</option><option value="3">Filament 3</option><option value="4">Filament 4</option><option value="5" selected>Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
+      <div class="layerrow"><label class="c"><input id="useRoads" type="checkbox" checked><span class="sw" data-sw="roads"></span> Roads</label><select id="fil_roads" class="fil" aria-label="Filament for roads"><option value="1">Filament 1</option><option value="2">Filament 2</option><option value="3">Filament 3</option><option value="4" selected>Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
       <label class="c"><input id="useMinor" type="checkbox"> <span style="width:14px"></span> include footpaths and tracks</label>
-      <label class="c"><input id="useWater" type="checkbox" checked><span class="sw" data-sw="water"></span> Water</label>
-      <label class="c"><input id="useGreen" type="checkbox" checked><span class="sw" data-sw="green"></span> Parks and woods</label>
+      <div class="layerrow"><label class="c"><input id="useWater" type="checkbox" checked><span class="sw" data-sw="water"></span> Water</label><select id="fil_water" class="fil" aria-label="Filament for water"><option value="1">Filament 1</option><option value="2">Filament 2</option><option value="3" selected>Filament 3</option><option value="4">Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
+      <div class="layerrow"><label class="c"><input id="useGreen" type="checkbox" checked><span class="sw" data-sw="green"></span> Parks and woods</label><select id="fil_green" class="fil" aria-label="Filament for green"><option value="1">Filament 1</option><option value="2" selected>Filament 2</option><option value="3">Filament 3</option><option value="4">Filament 4</option><option value="5">Filament 5</option><option value="6">Filament 6</option><option value="7">Filament 7</option><option value="8">Filament 8</option></select></div>
     </section>
 
     <section>
@@ -868,6 +872,12 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
       <button id="genBtn" class="primary" type="button">Generate 3D model</button>
       <div id="progress" class="progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div class="track"><div id="progressFill" class="fill"></div></div><span id="progressPct">0%</span></div>
       <div id="status" role="status" aria-live="polite"></div>
+      <label class="f">3MF made for
+        <select id="slicer">
+          <option value="bambu" selected>Bambu Studio / OrcaSlicer</option>
+          <option value="prusa">PrusaSlicer</option>
+        </select>
+      </label>
       <div class="row">
         <button id="dl3mf" type="button" disabled>Download 3MF</button>
         <button id="dlStl" type="button" disabled>STL per color (.zip)</button>
@@ -3236,45 +3246,88 @@ function stlBinary(m) {
   }
   return new Uint8Array(buf);
 }
-function build3MF(tile, bedW, bedD) {
+// Filament (extruder) number chosen for each layer in section 2.
+function filamentFor(id) { const el = $('fil_' + id); return Math.max(1, Math.min(8, +(el && el.value) || (LAYERS.findIndex((l) => l.id === id) + 1))); }
+const xmlEsc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// slicer: 'bambu' (Bambu Studio / OrcaSlicer: one object whose components are the parts, filaments in
+// Metadata/model_settings.config) or 'prusa' (PrusaSlicer: one mesh, parts as triangle ranges with their
+// extruder in Metadata/Slic3r_PE_model.config). Both open as one object with one part per color.
+function build3MF(tile, bedW, bedD, slicer) {
   bedW = bedW || 256; bedD = bedD || 256;
+  slicer = slicer || ($('slicer') ? $('slicer').value : 'bambu');
   const meshes = tile.meshes;
   const enc = new TextEncoder();
   const chunks = [];
   const push = (s) => chunks.push(enc.encode(s));
+  const writeMesh = (list) => {
+    push('   <mesh>\n    <vertices>\n');
+    let s = '';
+    for (const m of list) {
+      const P = m.positions;
+      for (let k = 0; k < P.length; k += 3) {
+        s += `     <vertex x="${+P[k].toFixed(3)}" y="${+P[k + 1].toFixed(3)}" z="${+P[k + 2].toFixed(3)}"/>\n`;
+        if (s.length > 1 << 20) { push(s); s = ''; }
+      }
+    }
+    push(s + '    </vertices>\n    <triangles>\n'); s = '';
+    let off = 0;
+    for (const m of list) {
+      const I = m.indices;
+      for (let k = 0; k < I.length; k += 3) {
+        s += `     <triangle v1="${I[k] + off}" v2="${I[k + 1] + off}" v3="${I[k + 2] + off}"/>\n`;
+        if (s.length > 1 << 20) { push(s); s = ''; }
+      }
+      off += m.positions.length / 3;
+    }
+    push(s + '    </triangles>\n   </mesh>\n');
+  };
+  const title = `PrintAMaps ${tile.label}`;
   push('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n');
   push(' <metadata name="Title">PrintAMaps model</metadata>\n <metadata name="Application">PrintAMaps</metadata>\n <metadata name="Copyright">Map data (c) OpenStreetMap contributors (ODbL). Elevation: Terrarium tiles (Mapzen, AWS Open Data).</metadata>\n');
   push(' <resources>\n  <basematerials id="1">\n');
-  meshes.forEach((m) => push(`   <base name="${m.name.replace(/&/g, '&amp;')}" displaycolor="${m.color.toUpperCase()}FF"/>\n`));
+  meshes.forEach((m) => push(`   <base name="${xmlEsc(m.name)}" displaycolor="${m.color.toUpperCase()}FF"/>\n`));
   push('  </basematerials>\n');
-  meshes.forEach((m, idx) => {
-    push(`  <object id="${idx + 2}" name="${m.name.replace(/&/g, '&amp;')}" type="model" pid="1" pindex="${idx}">\n   <mesh>\n    <vertices>\n`);
-    const P = m.positions;
-    let s = '';
-    for (let k = 0; k < P.length; k += 3) {
-      s += `     <vertex x="${+P[k].toFixed(3)}" y="${+P[k + 1].toFixed(3)}" z="${+P[k + 2].toFixed(3)}"/>\n`;
-      if (s.length > 1 << 20) { push(s); s = ''; }
+  let config, configName, top;
+  if (slicer === 'prusa') {
+    top = 2;
+    push(`  <object id="${top}" name="${xmlEsc(title)}" type="model">\n`);
+    writeMesh(meshes);
+    push('  </object>\n </resources>\n');
+    config = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n <object id="${top}" instances_count="1">\n  <metadata type="object" key="name" value="${xmlEsc(title)}"/>\n`;
+    let first = 0;
+    for (const m of meshes) {
+      const n = m.indices.length / 3;
+      config += `  <volume firstid="${first}" lastid="${first + n - 1}">\n   <metadata type="volume" key="name" value="${xmlEsc(m.name)}"/>\n   <metadata type="volume" key="volume_type" value="ModelPart"/>\n   <metadata type="volume" key="extruder" value="${filamentFor(m.id)}"/>\n  </volume>\n`;
+      first += n;
     }
-    push(s + '    </vertices>\n    <triangles>\n'); s = '';
-    const I = m.indices;
-    for (let k = 0; k < I.length; k += 3) {
-      s += `     <triangle v1="${I[k]}" v2="${I[k + 1]}" v3="${I[k + 2]}"/>\n`;
-      if (s.length > 1 << 20) { push(s); s = ''; }
-    }
-    push(s + '    </triangles>\n   </mesh>\n  </object>\n');
-  });
-  const parent = meshes.length + 2;
-  push(`  <object id="${parent}" name="PrintAMaps ${tile.label}" type="model">\n   <components>\n`);
-  meshes.forEach((m, idx) => push(`    <component objectid="${idx + 2}"/>\n`));
-  push('   </components>\n  </object>\n </resources>\n');
+    config += ' </object>\n</config>\n';
+    configName = 'Metadata/Slic3r_PE_model.config';
+  } else {
+    meshes.forEach((m, idx) => {
+      push(`  <object id="${idx + 2}" name="${xmlEsc(m.name)}" type="model" pid="1" pindex="${idx}">\n`);
+      writeMesh([m]);
+      push('  </object>\n');
+    });
+    top = meshes.length + 2;
+    push(`  <object id="${top}" name="${xmlEsc(title)}" type="model">\n   <components>\n`);
+    meshes.forEach((m, idx) => push(`    <component objectid="${idx + 2}"/>\n`));
+    push('   </components>\n  </object>\n </resources>\n');
+    config = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <object id="${top}">\n    <metadata key="name" value="${xmlEsc(title)}"/>\n    <metadata key="extruder" value="${meshes.length ? filamentFor(meshes[0].id) : 1}"/>\n`;
+    meshes.forEach((m, idx) => {
+      config += `    <part id="${idx + 2}" subtype="normal_part">\n      <metadata key="name" value="${xmlEsc(m.name)}"/>\n      <metadata key="extruder" value="${filamentFor(m.id)}"/>\n    </part>\n`;
+    });
+    config += '  </object>\n</config>\n';
+    configName = 'Metadata/model_settings.config';
+  }
   const [W, H] = tile.sizeMm;
-  push(` <build>\n  <item objectid="${parent}" transform="1 0 0 0 1 0 0 0 1 ${(bedW / 2 - W / 2).toFixed(3)} ${(bedD / 2 - H / 2).toFixed(3)} 0"/>\n </build>\n</model>\n`);
+  push(` <build>\n  <item objectid="${top}" transform="1 0 0 0 1 0 0 0 1 ${(bedW / 2 - W / 2).toFixed(3)} ${(bedD / 2 - H / 2).toFixed(3)} 0"/>\n </build>\n</model>\n`);
   let len = 0; for (const c of chunks) len += c.length;
   const xml = new Uint8Array(len); let o = 0; for (const c of chunks) { xml.set(c, o); o += c.length; }
   return fflate.zipSync({
-    '[Content_Types].xml': enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
+    '[Content_Types].xml': enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>'),
     '_rels/.rels': enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
     '3D/3dmodel.model': [xml, { level: 6 }],
+    [configName]: enc.encode(config),
   }, { level: 0 });
 }
 function download(bytes, name, type) {
@@ -3306,7 +3359,7 @@ function renderLegend(model) {
     for (const t of model.tiles) for (const m of t.meshes) if (m.id === L0.id) tris += m.triCount;
     if (!tris) continue;
     const li = document.createElement('li');
-    li.innerHTML = `<span class="sw" style="background:${L0.color}"></span><span>${L0.name}</span><span class="num">${tris.toLocaleString()} tris</span>`;
+    li.innerHTML = `<span class="sw" style="background:${L0.color}"></span><span>${L0.name} · filament ${filamentFor(L0.id)}</span><span class="num">${tris.toLocaleString()} tris</span>`;
     ul.appendChild(li);
   }
   const i = model.info;
@@ -3331,7 +3384,7 @@ $('genBtn').addEventListener('click', async () => {
     const nt = current.tiles.length;
     $('dl3mf').textContent = nt > 1 ? `Download ${nt} tiles (3MF .zip)` : 'Download 3MF';
     const reused = [cacheStats.osm && `OpenStreetMap data saved ${cacheStats.osm}`, cacheStats.elevHit && `${cacheStats.elevHit} saved elevation tile${cacheStats.elevHit > 1 ? 's' : ''}`].filter(Boolean);
-    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s${reused.length ? ' (reused ' + reused.join(' and ') + ')' : ''}. Download the 3MF and assign one filament per part in your slicer.`, 'ok');
+    setStatus(`Model ready in ${((performance.now() - t0) / 1000).toFixed(1)} s${reused.length ? ' (reused ' + reused.join(' and ') + ')' : ''}. Each part is already set to its filament in the 3MF.`, 'ok');
     pruneCache().then(showCacheInfo);
   } catch (e) {
     console.error(e);
@@ -3344,7 +3397,7 @@ $('dl3mf').addEventListener('click', async () => {
   if (current.tiles.length === 1) {
     setStatus('Packing 3MF…'); await tick();
     download(build3MF(current.tiles[0], bw, bd), baseName(current) + '.3mf', 'model/3mf');
-    setStatus('3MF saved. It holds one object with a separate part per color.', 'ok');
+    setStatus('3MF saved. It holds one object with a part per color, each already set to its filament.', 'ok');
     return;
   }
   const files = {};
@@ -3382,6 +3435,7 @@ $('cacheClear').addEventListener('click', async () => {
 });
 showCacheInfo();
 
+document.querySelectorAll('select.fil').forEach((el) => el.addEventListener('change', () => { if (current) renderLegend(current); }));
 // Swatches next to layer toggles
 document.querySelectorAll('[data-sw]').forEach((el) => { const l = LAYERS.find((x) => x.id === el.dataset.sw); if (l) el.style.background = l.color; });
 
@@ -3389,7 +3443,8 @@ document.querySelectorAll('[data-sw]').forEach((el) => { const l = LAYERS.find((
 // A project file holds the map view, the zone (center, size, rotation), every setting in the sidebar,
 // and the wall DXF itself (its text, units and position), so it reopens exactly as it was.
 const PROJECT_FIELDS = ['square', 'useBuildings', 'useRoads', 'useMinor', 'useWater', 'useGreen', 'bedPreset', 'bedW', 'bedD', 'bedMargin',
-  'size', 'baseH', 'exag', 'bScale', 'res', 'layerH', 'roadMin', 'bMin', 'wallOnly'];
+  'size', 'baseH', 'exag', 'bScale', 'res', 'layerH', 'roadMin', 'bMin', 'wallOnly',
+  'fil_terrain', 'fil_green', 'fil_water', 'fil_roads', 'fil_buildings', 'slicer'];
 const AUTOSAVE_KEY = 'printamaps.autosave.v1';
 var restoring = false, autosaveTimer = null; // var: updateSelInfo may call autosave() early
 function projectState() {
