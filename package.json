@@ -1,0 +1,20 @@
+{
+  "name": "printamaps",
+  "version": "1.0.0",
+  "description": "Pick an area on a map and get a multi-color 3D print file (3MF/STL). Runs fully in the browser.",
+  "scripts": {
+    "build": "node build.js",
+    "start": "./scripts/start-printamaps.sh",
+    "test": "node test/run.js && node test/drag.js && node test/rot.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "earcut": "^2.2.4",
+    "fflate": "^0.8.2",
+    "leaflet": "^1.9.4",
+    "three": "^0.128.0"
+  },
+  "private": true
+}
