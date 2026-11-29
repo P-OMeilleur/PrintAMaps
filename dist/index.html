@@ -864,6 +864,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
           <button id="wallRemove" type="button">Remove</button>
         </div>
         <label class="c"><input id="wallOnly" type="checkbox" checked> Only build tiles the wall covers</label>
+        <label class="c"><input id="wallCut" type="checkbox" checked> Cut the edge tiles to the wall's shape (openings too)</label>
         <div id="wallInfo" class="info"></div>
       </div>
     </section>
@@ -3079,6 +3080,21 @@ async function generate() {
   setProgress(0.38); await tick();
   const gMask = raster((g) => pathPolys(g, feats.green));
   setProgress(0.40); await tick();
+  // Wall cut: everything outside the wall's closed outlines (and inside its openings) is removed.
+  // cutMask is the wall coverage field (> 0 inside); every layer is clipped by it, so they share its edge.
+  const cutMask = wall && $('wallCut').checked && wall.paths.some((p) => p.closed)
+    ? raster((g) => {
+      g.beginPath();
+      for (const path of wall.paths) if (path.closed) path.pts.forEach((q, k) => { const pp = wallToPrint(q); const x = pp[0] + Wmm / 2, y = pp[1] + Hmm / 2; k ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.fill('evenodd');
+    })
+    : null;
+  if (cutMask) for (let k = 0; k < NV; k++) {
+    bMask[k] = Math.min(bMask[k], cutMask[k]);
+    rMask[k] = Math.min(rMask[k], cutMask[k]);
+    wMask[k] = Math.min(wMask[k], cutMask[k]);
+    gMask[k] = Math.min(gMask[k], cutMask[k]);
+  }
   // Priority: buildings > roads > water > parks. Taking the min with the negated higher layer
   // makes neighbouring outlines meet at the same points.
   for (let k = 0; k < NV; k++) {
@@ -3092,11 +3108,19 @@ async function generate() {
   const zLw = new Float32Array(NV);
   for (let k = 0; k < NV; k++) zLw[k] = zT[k] + opts.layerH * 0.67;
 
+  // Bilinear sample of a per-vertex field at model mm (x, y).
+  const fieldAt = (f, x, y) => {
+    const fx = Math.max(0, Math.min(nx - 1e-6, x / cx)), fy = Math.max(0, Math.min(ny - 1e-6, y / cy));
+    const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, k = j * (nx + 1) + i;
+    return (f[k] * (1 - u) + f[k + 1] * u) * (1 - v) + (f[k + nx + 1] * (1 - u) + f[k + nx + 2] * u) * v;
+  };
   // Buildings in model mm (global), clipped to the whole area once.
   const bldg = [];
   for (const bd of feats.buildings) {
     const rings = bd.rings.map((r) => cleanRing(clipRing(cleanRing(r.map(toMM)), 0, 0, Wmm, Hmm))).filter((r) => r.length >= 3);
     if (!rings.length || Math.abs(signedArea(rings[0])) < 0.15) continue;
+    // With a wall cut, keep only buildings standing fully inside the wall (no overhang past its edge).
+    if (cutMask && rings[0].some((p) => fieldAt(cutMask, p[0], p[1]) <= 0)) continue;
     let zmin = Infinity, zmax = -Infinity;
     for (const p of rings[0]) { const z = zAt(p[0], p[1]); if (z < zmin) zmin = z; if (z > zmax) zmax = z; }
     bldg.push({ rings, zb: zmin, zt: zmax + opts.layerH + Math.max(opts.bMin, bd.h * s * opts.bScale) });
@@ -3123,11 +3147,16 @@ async function generate() {
     const x0 = i0 * cx, y0 = j0 * cy, tw = tx * cx, th = ty * cy;
     const subV = (arr) => { const o = new Float32Array((tx + 1) * (ty + 1)); for (let j = 0; j <= ty; j++) for (let i = 0; i <= tx; i++) o[j * (tx + 1) + i] = arr[(j0 + j) * (nx + 1) + i0 + i]; return o; };
     const subM = (m) => { const o = new Uint8Array(tx * ty); for (let j = 0; j < ty; j++) for (let i = 0; i < tx; i++) o[j * tx + i] = m[(j0 + j) * nx + i0 + i]; return o; };
+    const tCut = cutMask ? subV(cutMask) : null;
+    let cutIn = 0;
+    if (tCut) { for (let k = 0; k < tCut.length; k++) if (tCut[k] > 0) cutIn++; if (!cutIn) continue; } // nothing of the wall here
     const meshes = {};
     for (const L0 of LAYERS) meshes[L0.id] = new Mesh(L0.id, L0.name, L0.color);
     const sT = subV(zT);
     await tileProg(0);
-    terrainMesh(meshes.terrain, tx, ty, cx, cy, sT);
+    // A tile the wall outline crosses gets its base cut to the outline; whole tiles keep the simple base.
+    if (tCut && cutIn < tCut.length) contourMesh(meshes.terrain, tCut, tx, ty, cx, cy, sT, new Float32Array(tCut.length));
+    else terrainMesh(meshes.terrain, tx, ty, cx, cy, sT);
     await tileProg(1);
     contourMesh(meshes.roads, subV(rMask), tx, ty, cx, cy, subV(zL), sT);
     await tileProg(2);
@@ -3220,6 +3249,8 @@ function showPreview(model) {
   }
   const R = Math.max(totW, totH);
   camera.position.set(0, -R * 1.25, R * 1.0);
+  // Wall-sized prints are metres across: scale the view range with the model so nothing is clipped.
+  camera.near = Math.max(0.5, R / 2000); camera.far = Math.max(5000, R * 10); camera.updateProjectionMatrix();
   controls.target.set(0, 0, model.info.maxZ * 0.3);
   three.resize();
 }
@@ -3442,7 +3473,7 @@ document.querySelectorAll('[data-sw]').forEach((el) => { const l = LAYERS.find((
 // ---------- Project: save / open / autosave ----------
 // A project file holds the map view, the zone (center, size, rotation), every setting in the sidebar,
 // and the wall DXF itself (its text, units and position), so it reopens exactly as it was.
-const PROJECT_FIELDS = ['square', 'useBuildings', 'useRoads', 'useMinor', 'useWater', 'useGreen', 'bedPreset', 'bedW', 'bedD', 'bedMargin',
+const PROJECT_FIELDS = ['wallCut', 'square', 'useBuildings', 'useRoads', 'useMinor', 'useWater', 'useGreen', 'bedPreset', 'bedW', 'bedD', 'bedMargin',
   'size', 'baseH', 'exag', 'bScale', 'res', 'layerH', 'roadMin', 'bMin', 'wallOnly',
   'fil_terrain', 'fil_green', 'fil_water', 'fil_roads', 'fil_buildings', 'slicer'];
 const AUTOSAVE_KEY = 'printamaps.autosave.v1';
